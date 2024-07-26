@@ -287,11 +287,18 @@ void OptimizedFlashSuperTask::Run() {
                 LOG(FATAL) << "Failed to resparse partition: " << device_name;
             }
         } else {
+            if (has_flash_capturer()) {
+                die("unexpected sparse limit %i", limit);
+            }
             files.emplace_back(std::move(sparse_layout));
         }
 
-        // Send the data to the device.
-        flash_partition_files(fp_->fb, device_name, files);
+        if (auto fc = flash_capturer()) {
+            fc->AddSplitSparsePartition("super", files);
+        } else {
+            // Send the data to the device.
+            flash_partition_files(fp_->fb, device_name, files);
+        }
     }
 }
 
@@ -356,15 +363,19 @@ std::unique_ptr<OptimizedFlashSuperTask> OptimizedFlashSuperTask::Initialize(
         super_name = "super";
     }
     uint64_t partition_size;
-    std::string partition_size_str;
-    if (fp->fb->GetVar("partition-size:" + super_name, &partition_size_str) != fastboot::SUCCESS) {
-        LOG(VERBOSE) << "Cannot optimize super flashing: could not determine super partition";
-        return nullptr;
-    }
-    partition_size_str = fb_fix_numeric_var(partition_size_str);
-    if (!android::base::ParseUint(partition_size_str, &partition_size)) {
-        LOG(VERBOSE) << "Could not parse " << super_name << " size: " << partition_size_str;
-        return nullptr;
+    if (has_flash_capturer()) {
+        partition_size = fp->sparse_limit + 1;
+    } else {
+        std::string partition_size_str;
+        if (fp->fb->GetVar("partition-size:" + super_name, &partition_size_str) != fastboot::SUCCESS) {
+            LOG(VERBOSE) << "Cannot optimize super flashing: could not determine super partition";
+            return nullptr;
+        }
+        partition_size_str = fb_fix_numeric_var(partition_size_str);
+        if (!android::base::ParseUint(partition_size_str, &partition_size)) {
+            LOG(VERBOSE) << "Could not parse " << super_name << " size: " << partition_size_str;
+            return nullptr;
+        }
     }
 
     std::unique_ptr<SuperFlashHelper> helper = std::make_unique<SuperFlashHelper>(*fp->source);
@@ -475,6 +486,13 @@ std::string DeleteTask::ToString() const {
 WipeTask::WipeTask(const FlashingPlan* fp, const std::string& pname) : fp_(fp), pname_(pname){};
 
 void WipeTask::Run() {
+    if (auto fc = flash_capturer()) {
+        std::string cmd = "erase " + pname_;
+        fc->AddCommand(cmd);
+        fc->AddShBatCommand("fastboot " + cmd);
+        return;
+    }
+
     std::string partition_type;
     if (fp_->fb->GetVar("partition-type:" + pname_, &partition_type) != fastboot::SUCCESS) {
         LOG(ERROR) << "wipe task partition not found: " << pname_;
