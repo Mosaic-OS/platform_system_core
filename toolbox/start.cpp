@@ -37,18 +37,13 @@ static void ControlService(bool start, const std::string& service) {
 
 static void ControlDefaultServices(bool start) {
     std::vector<std::string> services = {
-            "netd", "surfaceflinger", "audioserver", "zygote", "zygote_next",
+            "netd", "surfaceflinger", "audioserver", "zygote", "zygote_compat", "zygote_next",
     };
 
     // Only start zygote_secondary if not single arch.
     std::string zygote_configuration = GetProperty("ro.zygote", "");
     if (zygote_configuration != "zygote32" && zygote_configuration != "zygote64") {
         services.emplace_back("zygote_secondary");
-    }
-
-    if (!start) {
-        // compat zygote is started on-demand
-        services.emplace_back("zygote_compat");
     }
 
     if (start) {
